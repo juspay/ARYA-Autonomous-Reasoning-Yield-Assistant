@@ -1,0 +1,34 @@
+{
+  "name": "custom-mcp-project",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "npm run build && node dist/main.js",
+    "interactive": "npm run build && node dist/main.js interactive",
+    "ask": "node dist/main.js",
+    "stats": "node dist/main.js stats",
+    "new-session": "node dist/main.js new-session",
+    "test-questions": "npm run ask \"What is artificial intelligence?\" && npm run ask \"How does machine learning work?\" && npm run ask \"This is not a question\"",
+    "compile": "tsc",
+    "help": "node dist/main.js help"
+  },
+  "keywords": [
+    "mcp",
+    "auto-question",
+    "research",
+    "ai"
+  ],
+  "author": "",
+  "license": "ISC",
+  "description": "Auto Question Detection System with MCP Integration",
+  "dependencies": {
+    "@juspay/neurolink": "^7.50.0",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  }
+}
