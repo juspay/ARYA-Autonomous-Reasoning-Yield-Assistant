@@ -20,19 +20,67 @@ The system also maintains real-time session analytics tracking your questions an
 ## Quick Start
 
 ### Prerequisites
-- Node.js 18+ 
+- Node.js v24.9.0 or higher
 - pnpm (recommended) or npm
 
-### Installation
+### Setup
+
+#### 1. Environment Configuration
+Create a `.env` file in the project root with your Google Vertex AI credentials:
+
+```env
+GOOGLE_APPLICATION_CREDENTIALS=path/to/your/service-account-key.json
+GOOGLE_VERTEX_PROJECT=your-google-project-id
+GOOGLE_VERTEX_LOCATION=your-vertex-location (e.g., us-east5)
+```
+
+#### 2. Web Research MCP Setup
+Clone and setup the web research MCP server:
+
 ```bash
-# Install dependencies
+git clone https://github.com/pashpashpash/mcp-webresearch.git
+cd mcp-webresearch
+npm install
+cd ..
+```
+
+#### 3. Update MCP Configuration
+After cloning the web research repository, update the path in `.mcp-config.json`:
+
+1. Open `.mcp-config.json` in your project root
+2. Find the "webresearch" server configuration
+3. Update the path in the `args` array from:
+   ```json
+   "/Users/shuchi.mehta/Documents/Cline/MCP/mcp-webresearch/dist/index.js"
+   ```
+   To your local path where you cloned the repository:
+   ```json
+   "/your/absolute/path/to/mcp-webresearch/dist/index.js"
+   ```
+
+**Example:**
+If you cloned mcp-webresearch to `/Users/yourname/projects/mcp-webresearch`, update the path to:
+```json
+"/Users/yourname/projects/mcp-webresearch/dist/index.js"
+```
+
+#### 4. Install Dependencies
+```bash
+# Install project dependencies
 pnpm install
 
-# Compile TypeScript
+# Compile TypeScript (if needed)
 pnpm run build
 ```
 
 ### Usage
+
+#### Run the Application
+```bash
+npx ts-node --esm test.ts
+```
+
+#### Alternative Usage Methods
 
 #### Ask a Question
 ```bash
