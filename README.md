@@ -89,21 +89,6 @@ pnpm run ask "How does machine learning work?"
 pnpm run ask "Compare React and Vue.js"
 ```
 
-#### View Session Statistics
-```bash
-pnpm run stats
-```
-
-#### Start New Session
-```bash
-pnpm run new-session
-```
-
-#### Test Multiple Questions
-```bash
-pnpm run test-questions
-```
-
 ## How It Works
 
 ### Question Detection Patterns
@@ -210,15 +195,6 @@ The system is configured to use these MCP servers:
 
 Configuration is in `.mcp-config.json`.
 
-### Available Scripts
-
-| Script | Description |
-|--------|-------------|
-| `pnpm run build` | Compile TypeScript to JavaScript |
-| `pnpm run ask "question"` | Ask a question and get auto-response |
-| `pnpm run stats` | View current session statistics |
-| `pnpm run new-session` | Start a new session |
-| `pnpm run test-questions` | Run multiple test questions |
 
 ## Architecture
 
