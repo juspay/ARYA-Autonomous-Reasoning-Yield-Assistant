@@ -137,6 +137,45 @@ class InlineQuestionAnalyzer {
     /\b(comprehensive|thorough|detailed|in-depth|extensive|exhaustive|complete|full)\b/i,
   ];
 
+  private readonly FILE_OPERATION_PATTERNS = [
+    // File reading operations
+    /\b(read|open|view|show|display|examine|analyze|check|look at|inspect)\b.*\b(file|document|text|code|script|data|content)\b/i,
+    /\b(file|document|text|code|script|data|content)\b.*\b(read|open|view|show|display|examine|analyze|check|look at|inspect)\b/i,
+    /read this file|open this file|view this file|show this file/i,
+    // File writing operations
+    /\b(write|create|save|generate|make|build|output|export)\b.*\b(file|document|text|code|script|data|content)\b/i,
+    /\b(file|document|text|code|script|data|content)\b.*\b(write|create|save|generate|make|build|output|export)\b/i,
+    /write to file|create file|save file|generate file/i,
+    // Directory operations
+    /\b(list|show|display|view|examine|explore|browse)\b.*\b(directory|folder|dir|contents|files)\b/i,
+    /\b(directory|folder|dir|contents|files)\b.*\b(list|show|display|view|examine|explore|browse)\b/i,
+    /list directory|show directory|explore folder|browse folder/i,
+    // Repository operations
+    /\b(explain|analyze|examine|explore|understand|describe)\b.*\b(repository|repo|project|codebase)\b/i,
+    /\b(repository|repo|project|codebase)\b.*\b(explain|analyze|examine|explore|understand|describe)\b/i,
+    /explain this repository|analyze this project|examine this codebase/i,
+    // File search operations
+    /\b(search|find|grep|locate|look for)\b.*\b(in files|within files|through files|files for|file for)\b/i,
+    /search files|find in files|grep files|locate files/i,
+    // File paths (Unix and Windows)
+    /\/[A-Za-z0-9_\-\.\/~]+/,  // Unix/Mac file paths
+    /[A-Z]:\\[A-Za-z0-9_\-\\.\\]+/,  // Windows file paths
+    /~\/[A-Za-z0-9_\-\.\/]+/,  // Home directory paths
+    // Math calculations
+    /\b(calculate|compute|solve|evaluate|math|mathematical|arithmetic|formula|equation)\b/i,
+    /\b(add|subtract|multiply|divide|sum|difference|product|quotient)\b/i,
+    /\b(\d+\s*[\+\-\*\/]\s*\d+|\d+\s*[\+\-\*\/]|\d+\s*percent|percentage|%)\b/i,
+  ];
+
+  private readonly REPOSITORY_PATTERNS = [
+    /\b(repository|repo|project|codebase|code base)\b/i,
+    /\b(explain|analyze|examine|explore|understand|describe|summarize|overview)\b.*\b(repository|repo|project|codebase)\b/i,
+    /\b(repository|repo|project|codebase)\b.*\b(explain|analyze|examine|explore|understand|describe|summarize|overview)\b/i,
+    /explain this repository|analyze this project|examine this codebase|what is this project/i,
+    /\/[A-Za-z0-9_\-\.\/~]*\/(src|lib|app|components|pages|modules|packages)\b/i, // Common directory structures
+    /\/[A-Za-z0-9_\-\.\/~]*\/(package\.json|requirements\.txt|Cargo\.toml|go\.mod|pom\.xml)\b/i, // Package files
+  ];
+
   private detectQuestion(text: string): boolean {
     const trimmedText = text.trim();
     
@@ -187,6 +226,14 @@ class InlineQuestionAnalyzer {
     return false;
   }
 
+  private needsFileOperations(text: string): boolean {
+    return this.FILE_OPERATION_PATTERNS.some(pattern => pattern.test(text));
+  }
+
+  private needsRepositoryAnalysis(text: string): boolean {
+    return this.REPOSITORY_PATTERNS.some(pattern => pattern.test(text));
+  }
+
   public analyzeQuestion(questionText: string): {
     shouldTrigger: boolean;
     toolsToCall: string[];
@@ -195,17 +242,22 @@ class InlineQuestionAnalyzer {
       needsThinking: boolean;
       needsWebSearch: boolean;
       needsResearch: boolean;
+      needsFileOperations: boolean;
+      needsRepositoryAnalysis: boolean;
     };
   } {
     const analysis = {
       isQuestion: this.detectQuestion(questionText),
       needsThinking: this.needsSequentialThinking(questionText),
       needsWebSearch: this.needsWebSearch(questionText),
-      needsResearch: this.needsResearch(questionText)
+      needsResearch: this.needsResearch(questionText),
+      needsFileOperations: this.needsFileOperations(questionText),
+      needsRepositoryAnalysis: this.needsRepositoryAnalysis(questionText)
     };
 
     const shouldTrigger = analysis.isQuestion || analysis.needsThinking || 
-                         analysis.needsWebSearch || analysis.needsResearch;
+                         analysis.needsWebSearch || analysis.needsResearch || 
+                         analysis.needsFileOperations || analysis.needsRepositoryAnalysis;
 
     if (!shouldTrigger) {
       return {
@@ -215,18 +267,50 @@ class InlineQuestionAnalyzer {
       };
     }
 
-    // Determine which tools to call - sequential thinking, web search, and deep research
+    // Determine which tools to call - both MCP tools and NeuroLink built-in tools
     const toolsToCall = [];
-    if (analysis.isQuestion || analysis.needsThinking) {
+    
+    // MCP Tools for comprehensive analysis
+    if (analysis.isQuestion || analysis.needsThinking || analysis.needsRepositoryAnalysis) {
       toolsToCall.push('sequentialthinking');
     }
-    if (analysis.needsWebSearch) {
-      // Use the actual web research tools available from webresearch MCP server
-      toolsToCall.push('visit_page'); // This is likely the actual tool name
+    if (analysis.needsWebSearch || analysis.needsRepositoryAnalysis) {
+      toolsToCall.push('visit_page');
     }
-    if (analysis.needsResearch) {
-      // Add deep research tool for comprehensive analysis
+    if (analysis.needsResearch || analysis.needsRepositoryAnalysis) {
       toolsToCall.push('deep-research');
+    }
+    
+    // NeuroLink Built-in Tools based on file/directory operations
+    if (analysis.needsFileOperations || analysis.needsRepositoryAnalysis) {
+      // Check if this is a repository/directory analysis request
+      if (analysis.needsRepositoryAnalysis || 
+          /\b(repository|repo|project|codebase|directory|folder)\b/i.test(questionText)) {
+        // For repositories/directories: use listDirectory first, then readFile for key files
+        toolsToCall.push('listDirectory');
+        toolsToCall.push('readFile');
+      } else {
+        // Check specific operation types for individual files
+        const isWriteOperation = /\b(write|create|save|generate|make|build|output|export)\b.*\b(file|document|text|code|script|data|content)\b/i.test(questionText) ||
+                                /\b(file|document|text|code|script|data|content)\b.*\b(write|create|save|generate|make|build|output|export)\b/i.test(questionText) ||
+                                /write to file|create file|save file|generate file/i.test(questionText);
+        
+        const isReadOperation = /\b(read|open|view|show|display|examine|analyze|check|look at|inspect)\b.*\b(file|document|text|code|script|data|content)\b/i.test(questionText) ||
+                               /\b(file|document|text|code|script|data|content)\b.*\b(read|open|view|show|display|examine|analyze|check|look at|inspect)\b/i.test(questionText) ||
+                               /read this file|open this file|view this file|show this file/i.test(questionText);
+        
+        if (isWriteOperation) {
+          toolsToCall.push('writeFile');
+        }
+        if (isReadOperation) {
+          toolsToCall.push('readFile');
+        }
+        
+        // If no specific operation detected but file paths exist, default to readFile
+        if (!isWriteOperation && !isReadOperation && (/\/[A-Za-z0-9_\-\.\/~]+/.test(questionText) || /[A-Z]:\\[A-Za-z0-9_\-\\.\\]+/.test(questionText))) {
+          toolsToCall.push('readFile');
+        }
+      }
     }
 
     return {
@@ -349,6 +433,399 @@ async function wordByWordStreamingDisplay(content: string): Promise<void> {
     process.stdout.write(words[i] + ' ');
     await new Promise(resolve => setTimeout(resolve, wordDelayMs));
   }
+}
+
+// Function to extract file path from user question
+function extractFilePathFromQuestion(question: string): string | null {
+  // Extract Unix/Windows file paths from user input
+  const unixPath = question.match(/\/[\w\-\.\/~]+/);
+  const windowsPath = question.match(/[A-Z]:\\[\w\-\\.\\]+/);
+  const relativePath = question.match(/[\w\-\.]+\.[\w]+/);
+  
+  if (unixPath) return unixPath[0];
+  if (windowsPath) return windowsPath[0];
+  if (relativePath) return relativePath[0];
+  
+  return null;
+}
+
+// Function to extract content for file writing from user question
+function extractContentFromQuestion(question: string): string | null {
+  // Pattern 1: Content in quotes - "write 'content' to file"
+  const quotedContent = question.match(/['"`]([^'"`]+)['"`]/);
+  if (quotedContent) return quotedContent[1];
+  
+  // Pattern 2: Content after "with content:" or "content:"
+  const contentAfterColon = question.match(/(?:with\s+)?content:\s*(.+)/i);
+  if (contentAfterColon) return contentAfterColon[1].trim();
+  
+  // Pattern 3: JSON content in braces
+  const jsonContent = question.match(/\{[^}]+\}/);
+  if (jsonContent) return jsonContent[0];
+  
+  // Pattern 4: Content after "write" and before "to"
+  const writeToPatter = question.match(/write\s+(.+?)\s+to/i);
+  if (writeToPatter) return writeToPatter[1].trim().replace(/^['"`]|['"`]$/g, '');
+  
+  // Pattern 5: Content after "create file with"
+  const createWithPattern = question.match(/create\s+(?:file\s+)?(?:[\w\-\.]+\s+)?with\s+(.+)/i);
+  if (createWithPattern) return createWithPattern[1].trim();
+  
+  return null;
+}
+
+// Function to intelligently detect whether a path is a file or directory
+async function detectPathType(neurolink: any, path: string): Promise<'file' | 'directory' | 'unknown'> {
+  // Try listDirectory first (more likely to succeed for directories without reading content)
+  try {
+    console.log(`🔍 [DETECT] Testing if ${path} is a directory...`);
+    const dirResult = await neurolink.executeTool('listDirectory', { path });
+    
+    // Check if the result indicates success (not an error)
+    if (dirResult && typeof dirResult === 'object') {
+      if (dirResult.data && dirResult.data.error && dirResult.data.error.includes('ENOTDIR')) {
+        console.log(`🔍 [DETECT] ${path} is not a directory (ENOTDIR detected)`);
+        // Fall through to try readFile
+      } else {
+        console.log(`✅ [DETECT] ${path} is a directory`);
+        return 'directory';
+      }
+    } else if (typeof dirResult === 'string' && !dirResult.toLowerCase().includes('error')) {
+      console.log(`✅ [DETECT] ${path} is a directory`);
+      return 'directory';
+    }
+  } catch (dirError: any) {
+    console.log(`🔍 [DETECT] listDirectory failed: ${dirError?.message || dirError}`);
+  }
+  
+  // Try readFile for files
+  try {
+    console.log(`🔍 [DETECT] Testing if ${path} is a file...`);
+    const fileResult = await neurolink.executeTool('readFile', { path });
+    
+    // Check if the result indicates success (not an EISDIR error)
+    if (fileResult && typeof fileResult === 'object') {
+      if (fileResult.data && fileResult.data.error && fileResult.data.error.includes('EISDIR')) {
+        console.log(`🔍 [DETECT] ${path} is not a file (EISDIR detected)`);
+        return 'unknown';
+      } else {
+        console.log(`✅ [DETECT] ${path} is a file`);
+        return 'file';
+      }
+    } else if (typeof fileResult === 'string' && !fileResult.toLowerCase().includes('error')) {
+      console.log(`✅ [DETECT] ${path} is a file`);
+      return 'file';
+    }
+  } catch (fileError: any) {
+    console.log(`🔍 [DETECT] readFile failed: ${fileError?.message || fileError}`);
+  }
+  
+  console.log(`❓ [DETECT] Could not determine type of ${path}`);
+  return 'unknown';
+}
+
+// Function to directly execute NeuroLink tools before AI processing
+async function executeToolsDirectly(neurolink: any, questionAnalysis: any, userQuestion: string): Promise<{
+  fileContent?: string;
+  directoryListing?: string;
+  filePath?: string;
+  toolsExecuted: string[];
+}> {
+  const result: {
+    fileContent?: string;
+    directoryListing?: string;
+    filePath?: string;
+    toolsExecuted: string[];
+  } = {
+    toolsExecuted: []
+  };
+  
+  const targetPath = extractFilePathFromQuestion(userQuestion);
+  
+  // Intelligent path detection - automatically determine if path is file or directory
+  let pathType: 'file' | 'directory' | 'unknown' = 'unknown';
+  if (targetPath) {
+    console.log(`\n🔍 [SMART] Detecting path type for: ${targetPath}`);
+    pathType = await detectPathType(neurolink, targetPath);
+    console.log(`✅ [SMART] Path detected as: ${pathType.toUpperCase()}`);
+  }
+  
+  // Execute appropriate tool based on detected path type
+  if (pathType === 'directory' && targetPath) {
+    // For directories: use listDirectory for repository analysis
+    console.log(`📁 [SMART] Using directory analysis for repository`);
+    
+    try {
+      console.log(`🔧 [DIRECT] Executing listDirectory tool for: ${targetPath}`);
+      
+      const directoryResult = await neurolink.executeTool('listDirectory', { 
+        path: targetPath 
+      });
+      
+      console.log(`🔍 [DEBUG] Directory result type: ${typeof directoryResult}`);
+      console.log(`🔍 [DEBUG] Directory result keys: ${Object.keys(directoryResult || {}).join(', ')}`);
+      
+      // Extract directory listing content
+      let directoryContent: string;
+      if (typeof directoryResult === 'string') {
+        directoryContent = directoryResult;
+      } else if (directoryResult && typeof directoryResult === 'object') {
+        if (directoryResult.data && typeof directoryResult.data === 'object') {
+          directoryContent = directoryResult.data.content || 
+                           directoryResult.data.text || 
+                           directoryResult.data.listing ||
+                           JSON.stringify(directoryResult.data, null, 2);
+        } else if (typeof directoryResult.data === 'string') {
+          directoryContent = directoryResult.data;
+        } else {
+          directoryContent = directoryResult.content || 
+                           directoryResult.listing ||
+                           JSON.stringify(directoryResult, null, 2);
+        }
+      } else {
+        directoryContent = String(directoryResult);
+      }
+      
+      result.directoryListing = directoryContent;
+      result.toolsExecuted.push('listDirectory');
+      
+      console.log(`✅ [DIRECT] listDirectory executed successfully (${directoryContent.length} chars)`);
+      console.log(`📁 [DEBUG] Directory content preview: ${directoryContent.substring(0, 200)}...`);
+      
+    } catch (error: any) {
+      console.log(`❌ [DIRECT] listDirectory failed: ${error?.message || error}`);
+    }
+  } else if (pathType === 'file' && targetPath) {
+    // For files: use readFile for content analysis
+    console.log(`📄 [SMART] Using file analysis for individual file`);
+    
+    try {
+      console.log(`🔧 [DIRECT] Executing readFile tool for: ${targetPath}`);
+      
+      const fileResult = await neurolink.executeTool('readFile', { 
+        path: targetPath 
+      });
+      
+      console.log(`🔍 [DEBUG] Raw fileResult type: ${typeof fileResult}`);
+      console.log(`🔍 [DEBUG] Raw fileResult keys: ${Object.keys(fileResult || {}).join(', ')}`);
+      
+      // Properly extract file content from response
+      let extractedContent: string;
+      
+      if (typeof fileResult === 'string') {
+        extractedContent = fileResult;
+      } else if (fileResult && typeof fileResult === 'object') {
+        // Debug the data property specifically
+        console.log(`🔍 [DEBUG] fileResult.data type: ${typeof fileResult.data}`);
+        console.log(`🔍 [DEBUG] fileResult.data keys: ${fileResult.data ? Object.keys(fileResult.data).join(', ') : 'null/undefined'}`);
+        
+        // Handle nested data structure
+        if (fileResult.data && typeof fileResult.data === 'object') {
+          // Try common nested properties for file content
+          extractedContent = fileResult.data.content || 
+                           fileResult.data.text || 
+                           fileResult.data.data || 
+                           fileResult.data.result ||
+                           fileResult.data.value ||
+                           JSON.stringify(fileResult.data, null, 2);
+        } else if (typeof fileResult.data === 'string') {
+          extractedContent = fileResult.data;
+        } else {
+          // Fallback to other top-level properties
+          extractedContent = fileResult.content || 
+                           fileResult.text || 
+                           fileResult.result ||
+                           JSON.stringify(fileResult, null, 2);
+        }
+      } else {
+        extractedContent = String(fileResult);
+      }
+      
+      result.fileContent = extractedContent;
+      result.filePath = targetPath;
+      result.toolsExecuted.push('readFile');
+      
+      console.log(`✅ [DIRECT] readFile executed successfully (${result.fileContent?.length || 0} chars)`);
+      
+      // Safe substring with proper checking
+      if (result.fileContent && typeof result.fileContent === 'string') {
+        console.log(`📄 [DEBUG] Content preview: ${result.fileContent.substring(0, 100)}...`);
+      } else {
+        console.log(`📄 [DEBUG] Content is not a string: ${typeof result.fileContent}`);
+      }
+      
+    } catch (error: any) {
+      console.log(`❌ [DIRECT] readFile failed: ${error?.message || error}`);
+    }
+  }
+  
+  // Legacy fallback for when tools are explicitly requested but no intelligent detection
+  if (questionAnalysis.toolsToCall.includes('listDirectory') && targetPath && pathType === 'unknown') {
+    try {
+      console.log(`🔧 [DIRECT] Executing listDirectory tool for: ${targetPath}`);
+      
+      const directoryResult = await neurolink.executeTool('listDirectory', { 
+        path: targetPath 
+      });
+      
+      console.log(`🔍 [DEBUG] Directory result type: ${typeof directoryResult}`);
+      console.log(`🔍 [DEBUG] Directory result keys: ${Object.keys(directoryResult || {}).join(', ')}`);
+      
+      // Extract directory listing content
+      let directoryContent: string;
+      if (typeof directoryResult === 'string') {
+        directoryContent = directoryResult;
+      } else if (directoryResult && typeof directoryResult === 'object') {
+        if (directoryResult.data && typeof directoryResult.data === 'object') {
+          directoryContent = directoryResult.data.content || 
+                           directoryResult.data.text || 
+                           directoryResult.data.listing ||
+                           JSON.stringify(directoryResult.data, null, 2);
+        } else if (typeof directoryResult.data === 'string') {
+          directoryContent = directoryResult.data;
+        } else {
+          directoryContent = directoryResult.content || 
+                           directoryResult.listing ||
+                           JSON.stringify(directoryResult, null, 2);
+        }
+      } else {
+        directoryContent = String(directoryResult);
+      }
+      
+      result.directoryListing = directoryContent;
+      result.toolsExecuted.push('listDirectory');
+      
+      console.log(`✅ [DIRECT] listDirectory executed successfully (${directoryContent.length} chars)`);
+      console.log(`📁 [DEBUG] Directory content preview: ${directoryContent.substring(0, 200)}...`);
+      
+    } catch (error: any) {
+      console.log(`❌ [DIRECT] listDirectory failed: ${error?.message || error}`);
+    }
+  }
+  
+  // Execute readFile tool for specific files or fallback from directory errors
+  if (questionAnalysis.toolsToCall.includes('readFile') && targetPath) {
+    try {
+      console.log(`🔧 [DIRECT] Executing readFile tool for: ${targetPath}`);
+      
+      // Direct NeuroLink tool execution
+      const fileResult = await neurolink.executeTool('readFile', { 
+        path: targetPath 
+      });
+      
+      console.log(`🔍 [DEBUG] Raw fileResult type: ${typeof fileResult}`);
+      console.log(`🔍 [DEBUG] Raw fileResult keys: ${Object.keys(fileResult || {}).join(', ')}`);
+      
+      // Check if this is an EISDIR error - if so, the directory listing should handle it
+      if (fileResult && typeof fileResult === 'object' && fileResult.data && 
+          fileResult.data.error && fileResult.data.error.includes('EISDIR')) {
+        console.log(`ℹ️ [DIRECT] readFile detected directory - using listDirectory results instead`);
+        // Don't add readFile to executed tools since it failed appropriately
+        return result;
+      }
+      
+      // Properly extract file content from response
+      let extractedContent: string;
+      
+      if (typeof fileResult === 'string') {
+        extractedContent = fileResult;
+      } else if (fileResult && typeof fileResult === 'object') {
+        // Debug the data property specifically
+        console.log(`🔍 [DEBUG] fileResult.data type: ${typeof fileResult.data}`);
+        console.log(`🔍 [DEBUG] fileResult.data keys: ${fileResult.data ? Object.keys(fileResult.data).join(', ') : 'null/undefined'}`);
+        
+        // Handle nested data structure
+        if (fileResult.data && typeof fileResult.data === 'object') {
+          // Try common nested properties for file content
+          extractedContent = fileResult.data.content || 
+                           fileResult.data.text || 
+                           fileResult.data.data || 
+                           fileResult.data.result ||
+                           fileResult.data.value ||
+                           JSON.stringify(fileResult.data, null, 2);
+        } else if (typeof fileResult.data === 'string') {
+          extractedContent = fileResult.data;
+        } else {
+          // Fallback to other top-level properties
+          extractedContent = fileResult.content || 
+                           fileResult.text || 
+                           fileResult.result ||
+                           JSON.stringify(fileResult, null, 2);
+        }
+      } else {
+        extractedContent = String(fileResult);
+      }
+      
+      result.fileContent = extractedContent;
+      result.filePath = targetPath;
+      result.toolsExecuted.push('readFile');
+      
+      console.log(`✅ [DIRECT] readFile executed successfully (${result.fileContent?.length || 0} chars)`);
+      
+      // Safe substring with proper checking
+      if (result.fileContent && typeof result.fileContent === 'string') {
+        console.log(`📄 [DEBUG] Content preview: ${result.fileContent.substring(0, 100)}...`);
+      } else {
+        console.log(`📄 [DEBUG] Content is not a string: ${typeof result.fileContent}`);
+      }
+      
+    } catch (error: any) {
+      console.log(`❌ [DIRECT] readFile failed: ${error?.message || error}`);
+    }
+  }
+  
+  // Execute writeFile tool for file creation/modification
+  if (questionAnalysis.toolsToCall.includes('writeFile')) {
+    const filePath = extractFilePathFromQuestion(userQuestion);
+    const content = extractContentFromQuestion(userQuestion);
+    
+    if (filePath && content) {
+      try {
+        console.log(`🔧 [DIRECT] Executing writeFile tool for: ${filePath}`);
+        console.log(`📝 [DIRECT] Content to write (${content.length} chars): ${content.substring(0, 100)}...`);
+        
+        // Direct NeuroLink tool execution
+        const writeResult = await neurolink.executeTool('writeFile', { 
+          path: filePath,
+          content: content
+        });
+        
+        console.log(`🔍 [DEBUG] writeFile result type: ${typeof writeResult}`);
+        console.log(`🔍 [DEBUG] writeFile result keys: ${Object.keys(writeResult || {}).join(', ')}`);
+        
+        // Check if write was successful
+        let writeSuccess = false;
+        if (writeResult && typeof writeResult === 'object') {
+          // Check for success indicators in the response
+          writeSuccess = writeResult.success === true || 
+                        (writeResult.data && writeResult.data.success === true) ||
+                        !writeResult.error;
+        } else if (typeof writeResult === 'string') {
+          writeSuccess = !writeResult.toLowerCase().includes('error');
+        }
+        
+        if (writeSuccess) {
+          result.toolsExecuted.push('writeFile');
+          console.log(`✅ [DIRECT] writeFile executed successfully - file created/modified: ${filePath}`);
+          
+          // Update result with write operation details
+          result.filePath = filePath;
+          result.fileContent = `File written successfully with ${content.length} characters.`;
+        } else {
+          console.log(`❌ [DIRECT] writeFile failed - check permissions and path: ${filePath}`);
+        }
+        
+      } catch (error: any) {
+        console.log(`❌ [DIRECT] writeFile failed: ${error?.message || error}`);
+      }
+    } else {
+      console.log(`⚠️ [DIRECT] writeFile skipped - missing file path or content`);
+      console.log(`  File path: ${filePath || 'not found'}`);
+      console.log(`  Content: ${content ? `${content.length} chars` : 'not found'}`);
+    }
+  }
+  
+  return result;
 }
 
 // Function to save markdown file
@@ -716,11 +1193,240 @@ Fill in the template now with relevant information:`;
       console.log(`✅ [DONE] Enhanced prompt generated (${instruction.length} chars)`);
     }
     
+    // Execute NeuroLink tools directly if needed
+    if (questionAnalysis.shouldTrigger && questionAnalysis.toolsToCall.some(tool => ['readFile', 'writeFile', 'listDirectory', 'searchFiles', 'calculateMath'].includes(tool))) {
+      console.log(`\n▶️ [START] Step 1: Executing NeuroLink tools directly...`);
+      
+      const directToolResults = await executeToolsDirectly(neurolink, questionAnalysis, userQuestion);
+      
+      if (directToolResults.toolsExecuted.length > 0) {
+        console.log(`✅ [DIRECT] Executed ${directToolResults.toolsExecuted.length} tools: ${directToolResults.toolsExecuted.join(', ')}`);
+        
+        // If directory listing was obtained (for repository analysis)
+        if (directToolResults.directoryListing) {
+          const repositoryAnalysisSection = `📁 COMPREHENSIVE REPOSITORY DOCUMENTATION for ${directToolResults.filePath || 'the requested path'}:
+
+\`\`\`
+${directToolResults.directoryListing}
+\`\`\`
+
+Please create detailed, comprehensive documentation based on the repository structure above. This should be publication-ready documentation suitable for developers, technical leads, and project stakeholders:
+
+# 📚 **COMPREHENSIVE PROJECT DOCUMENTATION**
+
+## 🎯 **1. Executive Summary & Project Overview**
+- **Project Name & Version**: Identify project name and current version
+- **Purpose & Mission**: Detailed description of what this project accomplishes
+- **Target Audience**: Who this project is built for (developers, end-users, enterprises)
+- **Key Value Propositions**: Primary benefits and unique selling points
+- **Project Scope**: What's included and what's not in scope
+- **Development Stage**: Alpha, Beta, Production, Maintenance phase assessment
+- **License & Legal**: License type, copyright, usage restrictions
+
+## 🏗️ **2. Architecture & Technical Design**
+
+### **2.1 System Architecture**
+- **Overall Architecture Pattern**: Monolith, Microservices, Serverless, etc.
+- **Layer Structure**: Presentation, Business Logic, Data Access layers
+- **Design Patterns**: MVC, Repository, Factory, Observer patterns used
+- **Module Dependencies**: How components interact and depend on each other
+- **Data Flow**: How information moves through the system
+- **API Design**: RESTful, GraphQL, RPC patterns and endpoints
+
+### **2.2 Directory Structure Deep Dive**
+- **Root Level Organization**: Purpose of each top-level directory
+- **Source Code Structure**: Detailed breakdown of src/, lib/, app/ directories
+- **Configuration Management**: Where and how configurations are stored
+- **Asset Organization**: Static files, images, styles organization
+- **Documentation Structure**: README files, docs/ folder analysis
+
+### **2.3 File Organization Patterns**
+- **Naming Conventions**: File and directory naming standards
+- **Code Organization**: How modules, classes, functions are structured
+- **Import/Export Patterns**: Module dependency management
+- **Configuration Files**: Purpose and content of each config file
+
+## 🛠️ **3. Technology Stack & Dependencies**
+
+### **3.1 Core Technologies**
+- **Programming Languages**: Versions, specific features used
+- **Runtime Environment**: Node.js, Python version, JVM details
+- **Framework Analysis**: React, Angular, Django, Spring Boot versions and configurations
+- **Database Technologies**: SQL/NoSQL databases, ORMs, connection pooling
+
+### **3.2 Dependency Analysis**
+- **Production Dependencies**: Critical libraries and their purposes
+- **Development Dependencies**: Tools for building, testing, linting
+- **Peer Dependencies**: Required external dependencies
+- **Dependency Vulnerabilities**: Security analysis of dependencies
+- **Version Compatibility**: Compatibility matrix and upgrade paths
+
+### **3.3 Build & Development Tools**
+- **Build System**: Webpack, Vite, Gradle, Maven configurations
+- **Package Management**: npm, yarn, pip, composer setup
+- **Task Runners**: Scripts available in package.json or Makefile
+- **Code Quality Tools**: ESLint, Prettier, SonarQube configurations
+- **Testing Frameworks**: Jest, Mocha, PyTest, JUnit setup
+
+## 📋 **4. Detailed File & Component Analysis**
+
+### **4.1 Configuration Files Deep Dive**
+- **Package.json/Requirements.txt**: Dependencies, scripts, metadata analysis
+- **Environment Files**: .env, config files, their purposes and values
+- **Build Configurations**: Webpack.config.js, tsconfig.json, babel.config.js
+- **CI/CD Files**: GitHub Actions, Jenkins, Docker files analysis
+- **Database Configurations**: Connection strings, migration files
+
+### **4.2 Source Code Analysis**
+- **Entry Points**: Main application entry files and their responsibilities
+- **Core Modules**: Primary business logic components
+- **Utility Functions**: Helper libraries and shared utilities
+- **API Endpoints**: Available routes, controllers, middleware
+- **Models & Schemas**: Data structures, database models
+
+### **4.3 Documentation Assessment**
+- **README Quality**: Completeness, clarity, examples
+- **Code Comments**: Inline documentation quality
+- **API Documentation**: Swagger, JSDoc, or other API docs
+- **Architecture Docs**: Technical design documents
+- **User Guides**: End-user documentation availability
+
+## 🧪 **5. Testing & Quality Assurance**
+
+### **5.1 Test Coverage & Strategy**
+- **Test Types**: Unit, Integration, E2E test presence
+- **Test Framework**: Testing tools and configurations used
+- **Coverage Metrics**: Estimated test coverage based on file structure
+- **Test Organization**: How tests are organized and named
+- **Mock/Fixture Strategy**: Test data and mocking approaches
+
+### **5.2 Code Quality Analysis**
+- **Linting Setup**: Code style enforcement tools
+- **Code Complexity**: Assessment based on file structure and naming
+- **Security Practices**: Security-related configurations and practices
+- **Performance Considerations**: Optimization techniques visible in structure
+
+## 🚀 **6. Development & Deployment Guide**
+
+### **6.1 Detailed Setup Instructions**
+- **Prerequisites**: System requirements, software dependencies
+- **Installation Steps**: Step-by-step environment setup
+- **Configuration Setup**: Environment variables, database setup
+- **First Run**: Commands to get the application running
+- **Verification Steps**: How to confirm successful setup
+
+### **6.2 Development Workflow**
+- **Development Commands**: Available npm scripts, make targets
+- **Hot Reload**: Development server configuration
+- **Debugging Setup**: Debugging tools and configurations
+- **Code Standards**: Contribution guidelines and code review process
+- **Git Workflow**: Branching strategy, commit conventions
+
+### **6.3 Build & Deployment**
+- **Build Process**: How to create production builds
+- **Environment Management**: Different environment configurations
+- **Deployment Options**: Various deployment strategies
+- **Performance Optimization**: Production optimization techniques
+- **Monitoring & Logging**: Observability setup
+
+## 🔧 **7. Troubleshooting & Maintenance**
+
+### **7.1 Common Issues**
+- **Setup Problems**: Typical installation and configuration issues
+- **Runtime Errors**: Common application errors and solutions
+- **Performance Issues**: Performance bottlenecks and optimization
+- **Dependency Conflicts**: Version compatibility problems
+
+### **7.2 Maintenance Guidelines**
+- **Update Procedures**: How to update dependencies safely
+- **Backup Strategies**: Data and configuration backup procedures
+- **Security Maintenance**: Security update procedures
+- **Performance Monitoring**: Key metrics to monitor
+
+## 📊 **8. Project Metrics & Assessment**
+
+### **8.1 Codebase Metrics**
+- **Project Size**: Estimated lines of code, file count
+- **Complexity Assessment**: Project complexity evaluation
+- **Technical Debt**: Potential areas needing refactoring
+- **Maintainability Score**: Overall maintainability assessment
+
+### **8.2 Development Maturity**
+- **Documentation Completeness**: Documentation quality score
+- **Testing Maturity**: Test coverage and quality assessment
+- **CI/CD Maturity**: Automation and deployment pipeline assessment
+- **Community & Support**: Community activity, issue tracking
+
+## 🔐 **9. Security & Compliance**
+
+### **9.1 Security Analysis**
+- **Security Dependencies**: Security-related libraries and tools
+- **Authentication & Authorization**: Security implementation approach
+- **Data Protection**: Data handling and protection measures
+- **Vulnerability Assessment**: Known security considerations
+
+### **9.2 Compliance & Standards**
+- **Industry Standards**: Compliance with relevant standards
+- **Code Standards**: Adherence to coding best practices
+- **Accessibility**: Web accessibility implementation
+- **Privacy Considerations**: GDPR, privacy policy compliance
+
+## 📈 **10. Future Roadmap & Recommendations**
+
+### **10.1 Improvement Opportunities**
+- **Architecture Enhancements**: Suggested architectural improvements
+- **Technology Upgrades**: Recommended technology updates
+- **Performance Optimizations**: Areas for performance improvement
+- **Security Enhancements**: Security hardening recommendations
+
+### **10.2 Scalability Considerations**
+- **Horizontal Scaling**: Scaling strategies for growth
+- **Performance Bottlenecks**: Potential scaling challenges
+- **Infrastructure Requirements**: Future infrastructure needs
+- **Migration Strategies**: Technology migration pathways
+
+---
+
+**Note: Provide specific, actionable insights based on the actual directory structure and files visible. Include code examples, configuration snippets, and concrete recommendations where applicable. This documentation should serve as a comprehensive technical guide for anyone working with this repository.**`;
+          
+          instruction = repositoryAnalysisSection;
+          console.log(`📁 [DIRECT] Repository structure included in prompt (${directToolResults.directoryListing.length} chars)`);
+        }
+        // If file content was read, use simple file analysis format
+        else if (directToolResults.fileContent && directToolResults.filePath) {
+          const fileContentSection = `📄 FILE CONTENT from ${directToolResults.filePath}:
+\`\`\`
+${directToolResults.fileContent}
+\`\`\`
+
+Please analyze the file content above and provide:
+
+1. **File Summary**: Brief description of what this file contains
+2. **Key Components**: Main sections, configurations, or elements
+3. **Purpose**: What this file is used for
+4. **Important Details**: Notable settings, dependencies, or information
+5. **Structure**: How the content is organized
+
+Provide a clear, concise analysis suitable for understanding this file. Do not write a research paper - just analyze the file content directly.`;
+          
+          instruction = fileContentSection;
+          console.log(`📄 [DIRECT] File content included in prompt (${directToolResults.fileContent.length} chars)`);
+        }
+        
+        // Update tool usage stats for directly executed tools
+        directToolResults.toolsExecuted.forEach(tool => {
+          updateToolUsage(usageStats, tool);
+        });
+      }
+      
+      console.log(`✅ [DONE] Step 1: Direct tool execution complete`);
+    }
+    
     try {
       // Increment question counter
       usageStats.currentSession.questions++;
       
-      console.log("\n▶️ [START] Step 1: Preparing AI request...");
+      console.log("\n▶️ [START] Step 2: Preparing AI request...");
       console.log(`🔍 [INFO] Model: gemini-2.5-pro`);
       console.log(`🔍 [INFO] Provider: vertex, Region: us-east5`);
       console.log(`🔍 [INFO] Max Tokens: 40000`);

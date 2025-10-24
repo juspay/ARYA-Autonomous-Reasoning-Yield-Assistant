@@ -11,7 +11,9 @@
     "new-session": "node dist/main.js new-session",
     "test-questions": "npm run ask \"What is artificial intelligence?\" && npm run ask \"How does machine learning work?\" && npm run ask \"This is not a question\"",
     "compile": "tsc",
-    "help": "node dist/main.js help"
+    "help": "node dist/main.js help",
+    "dev": "ts-node --esm test.ts",
+    "test-direct": "ts-node --esm test.ts"
   },
   "keywords": [
     "mcp",
@@ -29,6 +31,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
+    "ts-node": "^10.9.2",
     "typescript": "^5.0.0"
   }
 }
