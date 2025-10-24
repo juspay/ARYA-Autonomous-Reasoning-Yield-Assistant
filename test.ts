@@ -137,6 +137,14 @@ class InlineQuestionAnalyzer {
     /\b(comprehensive|thorough|detailed|in-depth|extensive|exhaustive|complete|full)\b/i,
   ];
 
+  private readonly SCREENSHOT_PATTERNS = [
+    /\b(take|capture|grab|get|make)\s+(a\s+)?(screenshot|screen shot|capture|image|photo|picture)\b/i,
+    /\b(screenshot|screen shot|capture|image|photo|picture)\s+(of|from|for)\b/i,
+    /\bcapture\s+(page|site|website|webpage|web page)\b/i,
+    /\bscreenshot\s+(this|the)\s+(page|site|url|link|website|webpage|web page)\b/i,
+    /\b(visual|image|picture|photo)\s+(of|from|for)\s+(page|site|website|webpage|web page|url|link)\b/i,
+  ];
+
   private readonly FILE_OPERATION_PATTERNS = [
     // File reading operations
     /\b(read|open|view|show|display|examine|analyze|check|look at|inspect)\b.*\b(file|document|text|code|script|data|content)\b/i,
@@ -234,6 +242,17 @@ class InlineQuestionAnalyzer {
     return this.REPOSITORY_PATTERNS.some(pattern => pattern.test(text));
   }
 
+  private needsScreenshot(text: string): boolean {
+    for (let i = 0; i < this.SCREENSHOT_PATTERNS.length; i++) {
+      const pattern = this.SCREENSHOT_PATTERNS[i];
+      if (pattern.test(text)) {
+        console.log(`🔍 [DEBUG] ✅ Screenshot TRIGGERED`);
+        return true;
+      }
+    }
+    return false;
+  }
+
   public analyzeQuestion(questionText: string): {
     shouldTrigger: boolean;
     toolsToCall: string[];
@@ -244,6 +263,7 @@ class InlineQuestionAnalyzer {
       needsResearch: boolean;
       needsFileOperations: boolean;
       needsRepositoryAnalysis: boolean;
+      needsScreenshot: boolean;
     };
   } {
     const analysis = {
@@ -252,12 +272,14 @@ class InlineQuestionAnalyzer {
       needsWebSearch: this.needsWebSearch(questionText),
       needsResearch: this.needsResearch(questionText),
       needsFileOperations: this.needsFileOperations(questionText),
-      needsRepositoryAnalysis: this.needsRepositoryAnalysis(questionText)
+      needsRepositoryAnalysis: this.needsRepositoryAnalysis(questionText),
+      needsScreenshot: this.needsScreenshot(questionText)
     };
 
     const shouldTrigger = analysis.isQuestion || analysis.needsThinking || 
                          analysis.needsWebSearch || analysis.needsResearch || 
-                         analysis.needsFileOperations || analysis.needsRepositoryAnalysis;
+                         analysis.needsFileOperations || analysis.needsRepositoryAnalysis ||
+                         analysis.needsScreenshot;
 
     if (!shouldTrigger) {
       return {
@@ -274,9 +296,14 @@ class InlineQuestionAnalyzer {
     if (analysis.isQuestion || analysis.needsThinking || analysis.needsRepositoryAnalysis) {
       toolsToCall.push('sequentialthinking');
     }
-    if (analysis.needsWebSearch || analysis.needsRepositoryAnalysis) {
+    
+    // Screenshot tool takes priority over visit_page for screenshot requests
+    if (analysis.needsScreenshot) {
+      toolsToCall.push('take_screenshot');
+    } else if (analysis.needsWebSearch || analysis.needsRepositoryAnalysis) {
       toolsToCall.push('visit_page');
     }
+    
     if (analysis.needsResearch || analysis.needsRepositoryAnalysis) {
       toolsToCall.push('deep-research');
     }
@@ -435,8 +462,29 @@ async function wordByWordStreamingDisplay(content: string): Promise<void> {
   }
 }
 
-// Function to extract file path from user question
+// Function to check if text contains a URL
+function isURL(text: string): boolean {
+  return /^https?:\/\//.test(text) || /^www\./.test(text) || /https?:\/\//.test(text);
+}
+
+// Function to extract URL from user question
+function extractURLFromQuestion(question: string): string | null {
+  // Match full URLs with protocols
+  const fullURL = question.match(/https?:\/\/[^\s]+/);
+  if (fullURL) return fullURL[0];
+  
+  // Match www URLs without protocol
+  const wwwURL = question.match(/www\.[^\s]+/);
+  if (wwwURL) return `https://${wwwURL[0]}`;
+  
+  return null;
+}
+
+// Function to extract file path from user question (excluding URLs)
 function extractFilePathFromQuestion(question: string): string | null {
+  // Skip if this is a URL
+  if (isURL(question)) return null;
+  
   // Extract Unix/Windows file paths from user input
   const unixPath = question.match(/\/[\w\-\.\/~]+/);
   const windowsPath = question.match(/[A-Z]:\\[\w\-\\.\\]+/);
@@ -541,8 +589,275 @@ async function executeToolsDirectly(neurolink: any, questionAnalysis: any, userQ
   };
   
   const targetPath = extractFilePathFromQuestion(userQuestion);
+  const targetURL = extractURLFromQuestion(userQuestion);
   
-  // Intelligent path detection - automatically determine if path is file or directory
+  // Check if this is a URL request - determine which tool to use based on analysis
+  if (targetURL) {
+    console.log(`\n🌐 [SMART] URL detected: ${targetURL}`);
+    
+    // Check if screenshot was requested
+    if (questionAnalysis.toolsToCall.includes('take_screenshot')) {
+      console.log(`📸 [SMART] Using take_screenshot tool for visual capture`);
+      
+      try {
+        console.log(`🔧 [DIRECT] Executing take_screenshot tool for: ${targetURL}`);
+        
+        const screenshotResult = await neurolink.executeTool('take_screenshot', { 
+          url: targetURL 
+        });
+        
+        console.log(`🔍 [DEBUG] Screenshot result type: ${typeof screenshotResult}`);
+        console.log(`🔍 [DEBUG] Screenshot result keys: ${Object.keys(screenshotResult || {}).join(', ')}`);
+        
+        // Handle screenshot result
+        let screenshotContent: string;
+        if (typeof screenshotResult === 'string') {
+          screenshotContent = screenshotResult;
+        } else if (screenshotResult && typeof screenshotResult === 'object') {
+          // Handle screenshot response format
+          if (screenshotResult.success) {
+            screenshotContent = `Screenshot captured successfully from ${targetURL}`;
+            if (screenshotResult.filename) {
+              screenshotContent += `\nScreenshot saved as: ${screenshotResult.filename}`;
+            }
+            if (screenshotResult.path) {
+              screenshotContent += `\nScreenshot path: ${screenshotResult.path}`;
+            }
+          } else if (screenshotResult.error) {
+            screenshotContent = `Screenshot failed: ${screenshotResult.error}`;
+          } else {
+            screenshotContent = JSON.stringify(screenshotResult, null, 2);
+          }
+        } else {
+          screenshotContent = String(screenshotResult || 'No screenshot result received');
+        }
+        
+        result.fileContent = screenshotContent;
+        result.filePath = targetURL;
+        result.toolsExecuted.push('take_screenshot');
+        
+        console.log(`✅ [DIRECT] take_screenshot executed successfully`);
+        console.log(`📸 [DEBUG] Screenshot result: ${screenshotContent.substring(0, 200)}...`);
+        
+      } catch (error: any) {
+        console.log(`❌ [DIRECT] take_screenshot failed: ${error?.message || error}`);
+      }
+      
+      return result; // Return early for screenshot processing
+    } else {
+      // Use visit_page for content analysis
+      console.log(`🔧 [SMART] Using visit_page tool for web content analysis`);
+      
+      try {
+        console.log(`🔧 [DIRECT] Executing visit_page tool for: ${targetURL}`);
+        
+        const urlResult = await neurolink.executeTool('visit_page', { 
+          url: targetURL 
+        });
+      
+      console.log(`🔍 [DEBUG] URL result type: ${typeof urlResult}`);
+      console.log(`🔍 [DEBUG] URL result keys: ${Object.keys(urlResult || {}).join(', ')}`);
+      
+      // Extract web page content with proper error handling
+      let webContent: string;
+      
+      if (typeof urlResult === 'string') {
+        webContent = urlResult;
+      } else if (urlResult && typeof urlResult === 'object') {
+        // Handle visit_page response format: { content: "...", isError: boolean }
+        if (urlResult.isError) {
+          // Properly extract error message from object
+          let errorMessage = 'Unknown error occurred';
+          
+          if (urlResult.error) {
+            if (typeof urlResult.error === 'string') {
+              errorMessage = urlResult.error;
+            } else if (typeof urlResult.error === 'object') {
+              errorMessage = JSON.stringify(urlResult.error, null, 2);
+            } else {
+              errorMessage = String(urlResult.error);
+            }
+          } else if (urlResult.content) {
+            if (typeof urlResult.content === 'string') {
+              errorMessage = urlResult.content;
+            } else if (typeof urlResult.content === 'object') {
+              // Extract meaningful info from error object
+              if (urlResult.content.message) {
+                errorMessage = urlResult.content.message;
+              } else if (urlResult.content.error) {
+                errorMessage = urlResult.content.error;
+              } else if (urlResult.content.code) {
+                errorMessage = `Error code: ${urlResult.content.code}`;
+              } else {
+                errorMessage = JSON.stringify(urlResult.content, null, 2);
+              }
+            } else {
+              errorMessage = String(urlResult.content);
+            }
+          }
+          
+          webContent = `Error fetching page: ${errorMessage}`;
+          console.log(`❌ [DIRECT] visit_page returned error: ${errorMessage}`);
+        } else if (urlResult.content) {
+          // Handle nested content object structure
+          console.log(`🔍 [DEBUG] urlResult.content type: ${typeof urlResult.content}`);
+          console.log(`🔍 [DEBUG] urlResult.content keys: ${typeof urlResult.content === 'object' ? Object.keys(urlResult.content).join(', ') : 'N/A'}`);
+          
+          if (typeof urlResult.content === 'string') {
+            webContent = urlResult.content;
+          } else if (typeof urlResult.content === 'object' && urlResult.content !== null) {
+            // Debug the actual structure
+            console.log(`🔍 [DEBUG] urlResult.content preview: ${JSON.stringify(urlResult.content, null, 2).substring(0, 500)}...`);
+            
+            // Extract actual content from nested object with comprehensive property checking
+            const contentObj = urlResult.content;
+            
+            // Check each property individually and log what we find
+            console.log(`🔍 [DEBUG] contentObj.text: ${typeof contentObj.text} = ${String(contentObj.text || 'undefined').substring(0, 100)}`);
+            console.log(`🔍 [DEBUG] contentObj.content: ${typeof contentObj.content} = ${String(contentObj.content || 'undefined').substring(0, 100)}`);
+            console.log(`🔍 [DEBUG] contentObj.html: ${typeof contentObj.html} = ${String(contentObj.html || 'undefined').substring(0, 100)}`);
+            console.log(`🔍 [DEBUG] contentObj.body: ${typeof contentObj.body} = ${String(contentObj.body || 'undefined').substring(0, 100)}`);
+            
+            // Try to extract content step by step with type checking
+            let extractedContent: any = null;
+            
+            if (contentObj.text && typeof contentObj.text === 'string') {
+              extractedContent = contentObj.text;
+              console.log(`✅ [DEBUG] Using contentObj.text (${extractedContent.length} chars)`);
+            } else if (contentObj.content && typeof contentObj.content === 'string') {
+              extractedContent = contentObj.content;
+              console.log(`✅ [DEBUG] Using contentObj.content (${extractedContent.length} chars)`);
+            } else if (contentObj.html && typeof contentObj.html === 'string') {
+              extractedContent = contentObj.html;
+              console.log(`✅ [DEBUG] Using contentObj.html (${extractedContent.length} chars)`);
+            } else if (contentObj.body && typeof contentObj.body === 'string') {
+              extractedContent = contentObj.body;
+              console.log(`✅ [DEBUG] Using contentObj.body (${extractedContent.length} chars)`);
+            } else if (contentObj.data && typeof contentObj.data === 'string') {
+              extractedContent = contentObj.data;
+              console.log(`✅ [DEBUG] Using contentObj.data (${extractedContent.length} chars)`);
+            } else {
+              // If nothing worked, try to stringify the whole object but in a smarter way
+              console.log(`⚠️ [DEBUG] No string properties found, analyzing object structure...`);
+              
+              // Check if any properties are objects that might contain the content
+              if (contentObj.content && typeof contentObj.content === 'object') {
+                console.log(`🔍 [DEBUG] contentObj.content is object with keys: ${Object.keys(contentObj.content).join(', ')}`);
+                const nestedContent = contentObj.content;
+                extractedContent = nestedContent.text || nestedContent.content || nestedContent.html || nestedContent.body || JSON.stringify(nestedContent, null, 2);
+              } else if (contentObj.data && typeof contentObj.data === 'object') {
+                console.log(`🔍 [DEBUG] contentObj.data is object with keys: ${Object.keys(contentObj.data).join(', ')}`);
+                const nestedData = contentObj.data;
+                extractedContent = nestedData.text || nestedData.content || nestedData.html || nestedData.body || JSON.stringify(nestedData, null, 2);
+              } else {
+                console.log(`⚠️ [DEBUG] Falling back to full JSON stringify`);
+                extractedContent = JSON.stringify(contentObj, null, 2);
+              }
+            }
+            
+            // Final safety check - ensure we have a string
+            webContent = String(extractedContent || 'No content extracted');
+            console.log(`🔍 [DEBUG] Final webContent type: ${typeof webContent}, length: ${webContent.length}`);
+            
+            // Additional check: if content looks like JSON array/object, try to parse and extract actual content
+            if (webContent.startsWith('[') || webContent.startsWith('{')) {
+              console.log(`🔍 [DEBUG] Content appears to be JSON, attempting to parse...`);
+              try {
+                let parsedContent = JSON.parse(webContent);
+                console.log(`🔍 [DEBUG] Parsed JSON successfully, type: ${typeof parsedContent}`);
+                
+                // Handle array format: [{"type": "text", "text": "..."}]
+                if (Array.isArray(parsedContent) && parsedContent.length > 0) {
+                  console.log(`🔍 [DEBUG] Found JSON array with ${parsedContent.length} items`);
+                  const firstItem = parsedContent[0];
+                  if (firstItem.text) {
+                    console.log(`🔍 [DEBUG] Found text field in array item`);
+                    // Check if the text field is itself JSON
+                    if (typeof firstItem.text === 'string' && (firstItem.text.startsWith('{') || firstItem.text.startsWith('['))) {
+                      console.log(`🔍 [DEBUG] Text field appears to be nested JSON, parsing...`);
+                      try {
+                        const nestedParsed = JSON.parse(firstItem.text);
+                        if (nestedParsed.content) {
+                          webContent = nestedParsed.content;
+                          console.log(`✅ [DEBUG] Extracted actual content from nested JSON (${webContent.length} chars)`);
+                        } else {
+                          webContent = firstItem.text;
+                          console.log(`✅ [DEBUG] Using text field directly (${webContent.length} chars)`);
+                        }
+                      } catch (nestedError) {
+                        webContent = firstItem.text;
+                        console.log(`✅ [DEBUG] Using text field as-is (${webContent.length} chars)`);
+                      }
+                    } else {
+                      webContent = firstItem.text;
+                      console.log(`✅ [DEBUG] Using text field directly (${webContent.length} chars)`);
+                    }
+                  }
+                } 
+                // Handle direct object format: {"url": "...", "title": "...", "content": "..."}
+                else if (typeof parsedContent === 'object' && parsedContent.content) {
+                  console.log(`🔍 [DEBUG] Found direct content field in JSON object`);
+                  webContent = parsedContent.content;
+                  console.log(`✅ [DEBUG] Extracted content field (${webContent.length} chars)`);
+                }
+                
+              } catch (parseError) {
+                console.log(`⚠️ [DEBUG] JSON parsing failed, using content as-is: ${parseError}`);
+              }
+            }
+            
+            console.log(`🔍 [DEBUG] Final processed webContent length: ${webContent.length}`);
+          } else {
+            webContent = String(urlResult.content);
+          }
+        } else if (urlResult.data && typeof urlResult.data === 'object') {
+          // Fallback: nested data structure
+          webContent = String(urlResult.data.content || 
+                     urlResult.data.text || 
+                     urlResult.data.html ||
+                     JSON.stringify(urlResult.data, null, 2));
+        } else if (typeof urlResult.data === 'string') {
+          webContent = urlResult.data;
+        } else {
+          // Last resort: try other common properties
+          webContent = String(urlResult.text ||
+                     urlResult.html ||
+                     urlResult.body ||
+                     JSON.stringify(urlResult, null, 2));
+        }
+      } else {
+        webContent = String(urlResult || 'No content received');
+      }
+      
+      // Ensure webContent is always a string
+      if (typeof webContent !== 'string') {
+        console.log(`⚠️ [DIRECT] webContent is not a string (${typeof webContent}), converting...`);
+        webContent = JSON.stringify(webContent, null, 2);
+      }
+      
+      result.fileContent = webContent; // Store web content as file content for processing
+      result.filePath = targetURL;
+      result.toolsExecuted.push('visit_page');
+      
+        console.log(`✅ [DIRECT] visit_page executed successfully (${webContent.length} chars)`);
+        
+        // Safe preview with proper error checking
+        if (webContent && typeof webContent === 'string' && webContent.length > 0) {
+          const previewLength = Math.min(200, webContent.length);
+          console.log(`🌐 [DEBUG] Web content preview: ${webContent.substring(0, previewLength)}...`);
+        } else {
+          console.log(`🌐 [DEBUG] Web content is empty or invalid`);
+        }
+        
+      } catch (error: any) {
+        console.log(`❌ [DIRECT] visit_page failed: ${error?.message || error}`);
+      }
+      
+      return result; // Return early for URL processing
+    }
+  }
+  
+  // Intelligent path detection for local files/directories - automatically determine if path is file or directory
   let pathType: 'file' | 'directory' | 'unknown' = 'unknown';
   if (targetPath) {
     console.log(`\n🔍 [SMART] Detecting path type for: ${targetPath}`);
@@ -1029,7 +1344,8 @@ function getToolDisplayName(tool: string): string {
     'sequentialthinking': 'Sequential Thinking AI',
     'websearchGrounding': 'Web Grounding Search Engine',
     'deep-research': 'Deep Research Analysis',
-    'visit_page': 'Web Page Analyzer'
+    'visit_page': 'Web Page Analyzer',
+    'take_screenshot': 'Screenshot Capture Tool'
   };
   return toolNames[tool] || tool;
 }
@@ -1202,9 +1518,21 @@ Fill in the template now with relevant information:`;
       if (directToolResults.toolsExecuted.length > 0) {
         console.log(`✅ [DIRECT] Executed ${directToolResults.toolsExecuted.length} tools: ${directToolResults.toolsExecuted.join(', ')}`);
         
-        // If directory listing was obtained (for repository analysis)
-        if (directToolResults.directoryListing) {
-          const repositoryAnalysisSection = `📁 COMPREHENSIVE REPOSITORY DOCUMENTATION for ${directToolResults.filePath || 'the requested path'}:
+        // Handle file/repository operations based on custom format preference
+        if (directToolResults.directoryListing || directToolResults.fileContent) {
+          if (useCustomFormat) {
+            // For custom format: integrate file content into the existing custom template
+            const fileDataContext = directToolResults.directoryListing 
+              ? `REPOSITORY STRUCTURE DATA:\n\`\`\`\n${directToolResults.directoryListing}\n\`\`\`\n\n` 
+              : `FILE CONTENT DATA from ${directToolResults.filePath}:\n\`\`\`\n${directToolResults.fileContent}\n\`\`\`\n\n`;
+            
+            // Prepend file data to custom template but preserve the template format
+            instruction = fileDataContext + instruction;
+            console.log(`📄 [DIRECT] File data added to custom template (${useCustomFormat ? 'CUSTOM FORMAT PRESERVED' : 'default format'})`);
+          } else {
+            // For default format: use the comprehensive analysis formats
+            if (directToolResults.directoryListing) {
+              const repositoryAnalysisSection = `📁 COMPREHENSIVE REPOSITORY DOCUMENTATION for ${directToolResults.filePath || 'the requested path'}:
 
 \`\`\`
 ${directToolResults.directoryListing}
@@ -1388,13 +1716,11 @@ Please create detailed, comprehensive documentation based on the repository stru
 ---
 
 **Note: Provide specific, actionable insights based on the actual directory structure and files visible. Include code examples, configuration snippets, and concrete recommendations where applicable. This documentation should serve as a comprehensive technical guide for anyone working with this repository.**`;
-          
-          instruction = repositoryAnalysisSection;
-          console.log(`📁 [DIRECT] Repository structure included in prompt (${directToolResults.directoryListing.length} chars)`);
-        }
-        // If file content was read, use simple file analysis format
-        else if (directToolResults.fileContent && directToolResults.filePath) {
-          const fileContentSection = `📄 FILE CONTENT from ${directToolResults.filePath}:
+              
+              instruction = repositoryAnalysisSection;
+              console.log(`📁 [DIRECT] Repository structure included in prompt (${directToolResults.directoryListing.length} chars)`);
+            } else if (directToolResults.fileContent && directToolResults.filePath) {
+              const fileContentSection = `📄 FILE CONTENT from ${directToolResults.filePath}:
 \`\`\`
 ${directToolResults.fileContent}
 \`\`\`
@@ -1408,9 +1734,11 @@ Please analyze the file content above and provide:
 5. **Structure**: How the content is organized
 
 Provide a clear, concise analysis suitable for understanding this file. Do not write a research paper - just analyze the file content directly.`;
-          
-          instruction = fileContentSection;
-          console.log(`📄 [DIRECT] File content included in prompt (${directToolResults.fileContent.length} chars)`);
+              
+              instruction = fileContentSection;
+              console.log(`📄 [DIRECT] File content included in prompt (${directToolResults.fileContent.length} chars)`);
+            }
+          }
         }
         
         // Update tool usage stats for directly executed tools
@@ -1562,7 +1890,7 @@ PROCEED ONLY AFTER USING ALL SPECIFIED TOOLS.`,
       // Display comprehensive analytics
       displayAnalytics(usageStats);
       
-      console.log(`\n${result.content}\n`);
+      // Note: Content already displayed during streaming - no need to display again
     } catch (error) {
       console.error("❌ Error:", error instanceof Error ? error.message : error);
       console.log();
