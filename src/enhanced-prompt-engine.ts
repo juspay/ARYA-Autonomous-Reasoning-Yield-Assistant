@@ -61,7 +61,7 @@ export class EnhancedPromptEngine {
     const domain = this.identifyDomain(question);
     const requiresTools = this.determineRequiredTools(question, type);
     const expectedDepth = this.determineExpectedDepth(type, complexity);
-    const qualityMetrics = this.defineQualityMetrics(type, complexity, expectedDepth);
+    const qualityMetrics = this.defineQualityMetrics(type, complexity, expectedDepth, requiresTools);
 
     return {
       type,
@@ -77,28 +77,29 @@ export class EnhancedPromptEngine {
    * Generates optimized prompt based on question analysis
    */
   public generateOptimizedPrompt(question: string, analysis: QuestionAnalysis): string {
-    const rolePrompt = this.generateRolePrompt(analysis);
-    const qualityStandards = this.generateQualityStandards(analysis);
-    const toolInstructions = this.generateToolInstructions(analysis);
-    const structureTemplate = this.generateStructureTemplate(analysis);
-    const exampleGuidance = this.generateExampleGuidance(analysis);
-    const validationCriteria = this.generateValidationCriteria(analysis);
+    if (analysis.requiresTools.includes('deep-research')) {
+      return `Write a comprehensive, 5,000+ word report on the following topic: "${question}"
 
-    return `${rolePrompt}
+Follow this structure:
 
-${qualityStandards}
+1.  **Executive Summary:** High-level overview of the topic and findings.
+2.  **Introduction:** Detailed introduction, including history and background.
+3.  **Core Concepts:** Thorough explanation of core concepts, theories, and principles.
+4.  **State of the Art:** Comprehensive review of the current state of the art, including recent research, news, and developments.
+5.  **Applications and Use Cases:** Detailed exploration of practical applications and use cases.
+6.  **Challenges and Limitations:** Critical analysis of challenges and limitations.
+7.  **Future Trends:** Forward-looking analysis of future trends and directions.
+8.  **Conclusion:** Summary of key findings and a concluding thought.
+9.  **Bibliography:** List of all sources used.
 
-${toolInstructions}
+Use a minimum of 50 credible sources (academic, industry, news). Include direct quotes, data, and code snippets, with proper citations.
 
-QUESTION TO ANSWER: "${question}"
+**Include code blocks, tables, and flowcharts where relevant to illustrate key concepts.**
 
-${structureTemplate}
-
-${exampleGuidance}
-
-${validationCriteria}
-
-IMPORTANT: Your response will be evaluated against the quality standards above. Ensure every requirement is met for a world-class answer.`;
+The report must be well-written, well-structured, and well-researched, suitable for publication in a professional journal.`;
+    } else {
+      return `Answer the following question: "${question}"`;
+    }
   }
 
   private detectQuestionType(question: string): QuestionType {
@@ -188,10 +189,36 @@ IMPORTANT: Your response will be evaluated against the quality standards above. 
   }
 
   private determineRequiredTools(question: string, type: QuestionType): string[] {
-    // MANDATORY: All questions require sequential thinking, web research, AND deep research
-    const tools: string[] = ['sequentialthinking', 'visit_page', 'deep-research'];
+    const q = question.toLowerCase();
+    const tools: string[] = [];
+
+    if (q.includes('research')) {
+      tools.push('deep-research');
+    }
+
+    if (type === QuestionType.ANALYTICAL || type === QuestionType.COMPARATIVE || this.assessComplexity(question) !== ComplexityLevel.BASIC) {
+        if (!tools.includes('sequentialthinking')) {
+            tools.push('sequentialthinking');
+        }
+    }
+
+    if (tools.length === 0) {
+        tools.push('sequentialthinking');
+    }
+
+    const urlRegex = /(https?:\/\/[^\s]+)/g;
+    const containsUrl = urlRegex.test(q);
+
+    const webSearchKeywords = ['latest', 'new', 'current', 'recent', 'who is', 'what is', 'when is', 'where is'];
+
+    if (containsUrl) {
+      tools.push('visit_page');
+    } else if (webSearchKeywords.some(keyword => q.includes(keyword)) || type === QuestionType.CURRENT_EVENTS || type === QuestionType.FACTUAL) {
+      if (!tools.includes('websearchGrounding')) {
+        tools.push('websearchGrounding');
+      }
+    }
     
-    // No exceptions - every question must use comprehensive research approach
     return tools;
   }
 
@@ -203,18 +230,55 @@ IMPORTANT: Your response will be evaluated against the quality standards above. 
     return DepthLevel.SURFACE;
   }
 
-  private defineQualityMetrics(type: QuestionType, complexity: ComplexityLevel, depth: DepthLevel): QualityMetrics {
+  private defineQualityMetrics(type: QuestionType, complexity: ComplexityLevel, depth: DepthLevel, tools: string[]): QualityMetrics {
+    const isDeepResearch = tools.includes('deep-research');
+
+    if (isDeepResearch) {
+      return {
+        minWordCount: 5000,
+        requiredSections: [
+          'Executive Summary',
+          'Literature Review',
+          'Methodology',
+          'Research Findings',
+          'Technical Analysis',
+          'Case Studies',
+          'Industry Applications',
+          'Current Trends & Developments',
+          'Future Implications',
+          'Comparative Analysis',
+          'Expert Opinions',
+          'Detailed Conclusions',
+          'Appendices',
+          'Comprehensive Bibliography'
+        ],
+        sourcesRequired: 50,
+        examplesRequired: 10,
+        citationRequired: true,
+        technicalAccuracy: true,
+      };
+    } else {
+      return {
+        minWordCount: 500,
+        requiredSections: ['Detailed Summary', 'In-Depth Analysis', 'Practical Examples'],
+        sourcesRequired: 3,
+        examplesRequired: 2,
+        citationRequired: true,
+        technicalAccuracy: true,
+      };
+    }
+
     // COMPREHENSIVE HYBRID RESEARCH: Realistic but extensive web research + AI knowledge
     const baseMetrics: QualityMetrics = {
       minWordCount: 5000,  // Comprehensive research-level responses
       requiredSections: [
-        'Executive Summary', 
-        'Literature Review', 
-        'Methodology', 
-        'Research Findings', 
-        'Technical Analysis', 
-        'Case Studies', 
-        'Industry Applications', 
+        'Executive Summary',
+        'Literature Review',
+        'Methodology',
+        'Research Findings',
+        'Technical Analysis',
+        'Case Studies',
+        'Industry Applications',
         'Current Trends & Developments',
         'Future Implications',
         'Comparative Analysis',

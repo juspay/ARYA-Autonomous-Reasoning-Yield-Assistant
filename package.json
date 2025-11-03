@@ -21,8 +21,11 @@
   "description": "Auto Question Detection System with MCP Integration",
   "dependencies": {
     "@juspay/neurolink": "^7.50.0",
+    "@modelcontextprotocol/sdk": "latest",
+    "@modelcontextprotocol/server-sequential-thinking": "latest",
     "dotenv": "^17.2.3",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "puppeteer": "^22.12.1"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

@@ -40,7 +40,7 @@ Clone and setup the web research MCP server:
 ```bash
 git clone https://github.com/pashpashpash/mcp-webresearch.git
 cd mcp-webresearch
-npm install
+npm install    (if npm install or pnpm install is not working then add pnpm add -D @types/node)
 cd ..
 ```
 

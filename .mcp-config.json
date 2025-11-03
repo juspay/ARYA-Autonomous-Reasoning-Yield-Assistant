@@ -5,10 +5,9 @@
       "disabled": false,
       "timeout": 60,
       "type": "stdio",
-      "command": "npx",
+      "command": "node",
       "args": [
-        "-y",
-        "@modelcontextprotocol/server-sequential-thinking"
+        "node_modules/@modelcontextprotocol/server-sequential-thinking/dist/index.js"
       ]
     },
     "webresearch": {
@@ -21,6 +20,16 @@
         "/Users/shuchi.mehta/Documents/Cline/MCP/mcp-webresearch/dist/index.js"
       ],
       "blockedTools": ["search_google"]
+    },
+    "deep-research": {
+      "autoApprove": [],
+      "disabled": false,
+      "timeout": 120,
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "dist/custom-deep-research.js"
+      ]
     }
   }
 }

@@ -8,8 +8,26 @@ import {
   ListToolsRequestSchema,
   Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-// @ts-ignore
-import { SEQUENTIAL_THINKING_TOOL, SequentialThinkingServer } from '../../../mcp-servers/servers/src/sequentialthinking/index.js';
+import { SEQUENTIAL_THINKING_TOOL, SequentialThinkingServer } from '@modelcontextprotocol/server-sequential-thinking/dist/index.js';
+
+const CUSTOM_SEQUENTIAL_THINKING_TOOL: Tool = {
+  ...SEQUENTIAL_THINKING_TOOL,
+  inputSchema: {
+    ...SEQUENTIAL_THINKING_TOOL.inputSchema,
+    properties: {
+      thought: { type: 'string' },
+      next_thought_needed: { type: 'boolean' },
+      thought_number: { type: 'integer' },
+      total_thoughts: { type: 'integer' },
+      is_revision: { type: 'boolean' },
+      revises_thought: { type: 'integer' },
+      branch_from_thought: { type: 'integer' },
+      branch_id: { type: 'string' },
+      needs_more_thoughts: { type: 'boolean' },
+    },
+    required: ['thought', 'next_thought_needed', 'thought_number', 'total_thoughts'],
+  },
+};
 
 const server = new Server(
   {
@@ -67,7 +85,7 @@ async function autoProcessQuestion(questionText: string) {
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [
-    SEQUENTIAL_THINKING_TOOL,
+    CUSTOM_SEQUENTIAL_THINKING_TOOL,
     {
       name: "auto-question-analyzer",
       description: "Automatically analyzes questions and applies sequential thinking when appropriate",
@@ -85,9 +103,38 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
   ],
 }));
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+function safeParseInt(value: any): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const parsed = parseInt(String(value), 10);
+  return isNaN(parsed) ? undefined : parsed;
+}
+
+server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
   if (request.params.name === "sequentialthinking") {
-    return thinkingServer.processThought(request.params.arguments);
+    const args = request.params.arguments as any;
+
+    const processedArgs = {
+      thought: args.thought,
+      nextThoughtNeeded: args.nextThoughtNeeded ?? args.next_thought_needed,
+      thoughtNumber: safeParseInt(args.thoughtNumber ?? args.thought_number),
+      totalThoughts: safeParseInt(args.totalThoughts ?? args.total_thoughts),
+      isRevision: args.isRevision ?? args.is_revision,
+      revisesThought: safeParseInt(args.revisesThought ?? args.revises_thought),
+      branchFromThought: safeParseInt(args.branchFromThought ?? args.branch_from_thought),
+      branchId: args.branchId ?? args.branch_id,
+      needsMoreThoughts: args.needsMoreThoughts ?? args.needs_more_thoughts,
+    };
+
+    if (processedArgs.thought === undefined) {
+      processedArgs.thought = " ";
+    }
+    if (processedArgs.nextThoughtNeeded === undefined) {
+      processedArgs.nextThoughtNeeded = true;
+    }
+    
+    return thinkingServer.processThought(processedArgs);
   }
 
   if (request.params.name === "auto-question-analyzer") {
